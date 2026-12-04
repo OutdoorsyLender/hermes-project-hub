@@ -1,20 +1,34 @@
-# Project pages for Hermes Desktop
+# Hermes Desktop plugins
 
-A [Hermes Desktop](https://github.com/NousResearch/hermes-agent) plugin that adds a sidebar page for every project server you're connected to that offers one, plus a "waiting on you" count in the status bar.
+A small collection of plugins for [Hermes Desktop](https://github.com/NousResearch/hermes-agent). Each plugin installs on its own from **Settings ▸ Plugins ▸ Install from Git** using the link below, and updates the same way (reinstall with **Force reinstall** under Advanced, then restart Hermes).
+
+None of these plugins download code. A plugin may read its own `VERSION` file here to tell you an update exists; you choose when to install it.
+
+| Plugin | What it does | Install link |
+|---|---|---|
+| **Project pages** (`hermes-project-hub`) | A sidebar page for every project server you're connected to that offers one, plus a "waiting on you" count. | `https://github.com/OutdoorsyLender/hermes-project-hub` |
+
+The repo is named after its first plugin, which lives at the top level so that its original install link keeps working.
+
+## Adding a plugin to this repo
+
+- Give it its own top-level folder with `plugin.js` and a `VERSION` file. Hermes names the installed plugin after the folder.
+- Its install link is `https://github.com/OutdoorsyLender/hermes-project-hub/tree/main/<folder>`. Never point anyone at the repo root for a new plugin: the root installs Project pages.
+- If it checks for updates, read `https://raw.githubusercontent.com/OutdoorsyLender/hermes-project-hub/main/<folder>/VERSION`.
+- Keep project-specific details (addresses, names, data) on the project's own server, not here. Everything in this repo is public.
+- Add a row to the table above.
+
+---
+
+## Project pages (`hermes-project-hub`)
 
 Install it once. Each project server describes its own page (name, icon, content, allowed links). New projects and page changes show up without touching this plugin.
 
-## Install
+**Install:** Settings ▸ Plugins ▸ Install from Git ▸ paste `https://github.com/OutdoorsyLender/hermes-project-hub` ▸ Review repository ▸ Install. Restart Hermes if the new sidebar rows don't appear within a few seconds.
 
-1. In Hermes Desktop, open **Settings ▸ Plugins ▸ Install from Git**.
-2. Paste `https://github.com/OutdoorsyLender/hermes-project-hub` and install.
-3. Restart Hermes if the new sidebar rows don't appear within a few seconds.
+**Updating:** when the status bar says **Project pages: update ready**, reinstall from the same link with **Force reinstall** turned on, then restart Hermes. This plugin's version is the top-level `VERSION` file.
 
-**Updating:** when the status bar says **Project pages: update ready**, open Settings ▸ Plugins, reinstall this plugin from the same address with **force reinstall** turned on, then restart Hermes.
-
-The plugin never downloads code. It only reads the `VERSION` file in this repo to tell you an update exists. You choose when to install it.
-
-## How it finds projects
+### How it finds projects
 
 Every 10 minutes it looks at each saved Hermes connection and:
 
@@ -22,7 +36,7 @@ Every 10 minutes it looks at each saved Hermes connection and:
 2. for each dashboard plugin whose manifest lists the slot `"project-hub"`, reads `GET /api/plugins/<plugin>/project-hub`;
 3. adds one sidebar row, page and status-bar count per project found.
 
-## Adding a project (server side)
+### Adding a project (server side)
 
 In the project's Hermes dashboard plugin:
 
@@ -49,7 +63,7 @@ In the project's Hermes dashboard plugin:
 
 The page also sees `window.__HUB_PLUGIN__ = {name: "hermes-project-hub", version}`.
 
-## Behaviour
+### Behaviour
 
 - Background refreshes are silent: a newer copy waits behind a "Show latest" bar instead of reloading the page under you.
 - A page can only call its own plugin on its own server. All checks on what a call may do happen on the server.

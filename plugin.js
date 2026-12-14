@@ -9,6 +9,8 @@
  * project found gets its own sidebar row and page. See README.md for the server side.
  *
  *  - The page runs in a SandboxedFrame; its HTML and data come from GET /api/plugins/<plugin>/bundle.
+ *    The frame loads a tiny data: loader that is handed the page over postMessage and writes it in, so
+ *    the page may be any size (Chromium refuses a data: URL over 2 MiB, and the frame then stays white).
  *  - The page may ask us to POST to ONE of that same plugin's endpoints (<prefix>:call); the server checks
  *    every request. It can never reach another plugin or another server.
  *  - Links the page asks to open (<prefix>:open) go to the system browser only if they are on that
@@ -22,7 +24,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'hermes-project-hub'
 // Raise by one whenever this file changes, and write the same number to VERSION in the repo.
-const VERSION = 1
+const VERSION = 2
 const VERSION_URL = 'https://raw.githubusercontent.com/OutdoorsyLender/hermes-project-hub/main/VERSION'
 const SLOT = 'project-hub'
 const RESCAN_MS = 10 * 60 * 1000
@@ -88,7 +90,7 @@ function call(p, name, opts = {}) {
   return desk().api({ path: '/api/plugins/' + p.plugin + '/' + name, connectionId: p.connectionId, timeoutMs: 45000, ...opts })
 }
 
-function toDataUrl(html, hub) {
+function toDoc(html, hub) {
   // The page sees which client opened it; this client updates through Git, so a page should not ask
   // for a hand-copied file when it sees name === 'hermes-project-hub'.
   const inject = '<script>window.__HUB_EMBED__=1;window.__HUB_PLUGIN__={name:"' + ID + '",version:' + VERSION + '};window.__HUB__=' +
@@ -97,11 +99,20 @@ function toDataUrl(html, hub) {
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<style>:root{color-scheme:light}body{margin:0;font:14px system-ui,sans-serif}[hidden]{display:none!important}</style>' +
     inject + '</head><body>' + html + '</body></html>'
-  const bytes = new TextEncoder().encode(doc)
-  let bin = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
-  return 'data:text/html;charset=utf-8;base64,' + btoa(bin)
+  return doc
 }
+
+// The frame's own document: a few hundred bytes that ask the parent for the page and write it in. The page
+// itself never goes into a URL, so its size has no cap. Writing keeps the same window (document.open does not
+// replace it), so the frame's contentWindow — and the parent's ev.source check — stay the same, and the
+// frame keeps the opaque origin of its sandboxed data: document. Only a message from its parent is taken,
+// and only once.
+const LOADER_SRC = 'data:text/html;charset=utf-8,' + encodeURIComponent(
+  '<!doctype html><meta charset="utf-8"><script>(function(){var done=false;' +
+  'addEventListener("message",function(e){var m=e.data;' +
+  'if(done||e.source!==parent||!m||m.type!=="hub-loader:doc"||typeof m.html!=="string")return;' +
+  'done=true;document.open();document.write(m.html);document.close()});' +
+  'parent.postMessage({type:"hub-loader:ready"},"*")})()</script>')
 
 function ProjectPage({ p }) {
   const wrapRef = useRef(null)
@@ -112,28 +123,37 @@ function ProjectPage({ p }) {
     refetchInterval: 5 * 60 * 1000,
     staleTime: 60 * 1000
   })
-  const fresh = useMemo(() => (q.data ? toDataUrl(q.data.html, q.data.hub) : null), [q.data])
+  const fresh = useMemo(() => (q.data ? toDoc(q.data.html, q.data.hub) : null), [q.data])
   // Background refreshes are silent: swapping the frame's src reloads the page and drops the reader back on
   // its first screen, so a newer copy is only held. It is shown when the reader clicks "Show latest", after
   // an answer that asks for a refresh, or the next time the page opens (switching screens remounts it).
-  const [src, setSrc] = useState(null)
+  // shown.n remounts the frame (a fresh loader) each time another copy is shown.
+  const [shown, setShown] = useState(null)
+  const show = doc => setShown(s => ({ doc, n: (s ? s.n : 0) + 1 }))
+  const src = shown && shown.doc
+  const shownRef = useRef(null)
+  shownRef.current = src
   const applyNextRef = useRef(false)
   const freshRef = useRef(null)
   freshRef.current = fresh
   useEffect(() => {
     if (!fresh) return
-    if (!src || applyNextRef.current) { applyNextRef.current = false; setSrc(fresh) }
+    if (!src || applyNextRef.current) { applyNextRef.current = false; show(fresh) }
   }, [fresh])
   const pending = !!(src && fresh && fresh !== src)
 
   useEffect(() => {
     const onMsg = ev => {
-      // Only this page's own frame is listened to. (A data: document has origin "null", so the source
-      // check is the one that can be made here.)
+      // Only this page's own frame is listened to. (A sandboxed data: document has origin "null", so the
+      // source check is the one that can be made here.)
       const frame = wrapRef.current && wrapRef.current.querySelector('iframe')
       if (!frame || ev.source !== frame.contentWindow) return
       const m = ev.data
       if (!m || typeof m.type !== 'string') return
+      if (m.type === 'hub-loader:ready') {
+        if (shownRef.current) frame.contentWindow.postMessage({ type: 'hub-loader:doc', html: shownRef.current }, '*')
+        return
+      }
       if (m.type === p.prefix + ':call') {
         const c = cleanCall(m)
         const reply = (ok, data, error) => frame.contentWindow && frame.contentWindow.postMessage(
@@ -175,11 +195,11 @@ function ProjectPage({ p }) {
             type: 'button',
             className: 'flex w-full shrink-0 items-center justify-center gap-2 border-b border-(--ui-border) py-1 text-xs text-(--ui-text-secondary) hover:text-(--ui-accent)',
             title: 'Reload the page with the newest copy (goes back to its first screen)',
-            onClick: () => { if (freshRef.current) setSrc(freshRef.current) },
+            onClick: () => { if (freshRef.current) show(freshRef.current) },
             children: [jsx('span', { children: 'This page has updated.' }), jsx('span', { className: 'font-medium text-(--ui-accent)', children: 'Show latest' })]
           })
         : null,
-      jsx(SandboxedFrame, { src, title: p.title, className: 'h-full w-full flex-1' })
+      jsx(SandboxedFrame, { src: LOADER_SRC, title: p.title, className: 'h-full w-full flex-1' }, 'page-' + shown.n)
     ]
   })
 }
